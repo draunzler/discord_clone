@@ -1,0 +1,78 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongo:
+    image: mongo:7.0
+    container_name: chillchat_mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: chillchat
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # ChillChat Backend API
+  backend:
+    build: .
+    container_name: chillchat_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app  # Mount source code for development
+      - ./uploads:/app/uploads  # Persist uploaded files
+      - ./generated_images:/app/generated_images  # Persist generated images
+    env_file:
+      - .env
+    environment:
+      # Override MONGO_URI for Docker network
+      MONGO_URI: mongodb://mongo:27017/chillchat
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Coturn STUN/TURN Server for WebRTC
+  coturn:
+    image: coturn/coturn:latest
+    container_name: chillchat_coturn
+    restart: unless-stopped
+    network_mode: bridge
+    ports:
+      - "3478:3478/tcp"      # STUN/TURN TCP
+      - "3478:3478/udp"      # STUN/TURN UDP
+      # Use a smaller port range to avoid Windows reserved ports
+      - "49160-49200:49160-49200/udp"  # TURN relay ports (40 ports)
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    environment:
+      - DETECT_EXTERNAL_IP=yes
+      - DETECT_RELAY_IP=yes
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --log-file=stdout
+      - -v
+    healthcheck:
+      test: ["CMD-SHELL", "netstat -an | grep 3478 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+# Named volumes for data persistence
+volumes:
+  mongo_data:
+
